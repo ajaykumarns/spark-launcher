@@ -1,0 +1,15 @@
+version: 1
+profiles:
+  everyday:
+    description: One chat model, one decision model, and the audio and image services.
+    capabilities:
+      chat:
+        - glm: spark01
+      decisions:
+        - knowline: spark01
+      images:
+        - comfyui: spark02
+      speech:
+        - kokoro: spark02
+      transcription:
+        - parakeet: spark02

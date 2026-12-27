@@ -234,7 +234,7 @@ func Main(args []string, in io.Reader, out, errout io.Writer) int {
 		if inv.Version && !inv.Help {
 			fmt.Fprintln(out, cliVersionLine())
 		} else {
-			fmt.Fprintln(out, cliHelpText)
+			fmt.Fprintln(out, cliHelpFor(inv.Command))
 		}
 		return 0
 	}

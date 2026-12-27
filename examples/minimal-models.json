@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "root": "/home/spark-user/spark-cluster",
+  "controller_port": 8020,
+  "policy": {
+    "interrupt_active_jobs": false,
+    "idle_ttl_seconds": 0,
+    "protected_models": [
+      "parakeet"
+    ]
+  },
+  "nodes": {
+    "spark01": {
+      "ssh": "spark01",
+      "direct_ip": "198.51.100.10",
+      "tailscale_ip": "192.0.2.10",
+      "comfy_url": "http://192.0.2.10:8188",
+      "comfy_root": "/home/spark-user/image-gen/ComfyUI",
+      "comfy_unit": "spark-imagegen.service",
+      "asset_roots": [
+        "/home/spark-user/spark-cluster/models"
+      ]
+    },
+    "spark02": {
+      "ssh": "spark02",
+      "direct_ip": "198.51.100.11",
+      "tailscale_ip": "192.0.2.11",
+      "comfy_url": "http://192.0.2.11:8188",
+      "comfy_root": "/home/spark-user/image-gen/ComfyUI",
+      "comfy_unit": "spark-imagegen.service",
+      "asset_roots": [
+        "/home/spark-user/spark-cluster/models"
+      ]
+    }
+  },
+  "models": {
+    "glm": {
+      "kind": "llm",
+      "name": "Example LLM (replace with a real, verified recipe)",
+      "aliases": [
+        "glm"
+      ],
+      "run_on": "spark01",
+      "keep_loaded": false,
+      "output_tokens": 16384,
+      "inputs": [
+        "text"
+      ],
+      "reasoning": false,
+      "settings": {
+        "spark01": {
+          "units": {
+            "spark01": "garuda-glm.service"
+          },
+          "backend_url": "http://127.0.0.1:8001",
+          "context_tokens": 262144,
+          "concurrency": 4,
+          "weights": {
+            "spark01": [
+              "/home/spark-user/spark-cluster/models/glm-..."
+            ]
+          },
+          "minimum_available_gib": {
+            "spark01": 17.5
+          },
+          "parameters": {
+            "max_sequences": 4,
+            "gpu_memory_utilization": 0.8
+          },
+          "parameter_bindings": []
+        }
+      },
+      "monitoring": {
+        "containers": [
+          "garuda-glm"
+        ]
+      }
+    }
+  },
+  "auto": {
+    "targets": [
+      "glm"
+    ],
+    "default": "glm"
+  }
+}
