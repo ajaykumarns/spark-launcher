@@ -88,6 +88,23 @@ func runMain(args []string, in string) (int, string, string) {
 	return code, outBuf.String(), errBuf.String()
 }
 
+func TestPerCommandHelpNeedsNoConfig(t *testing.T) {
+	mainDirs(t)
+	for _, cmd := range []string{"status", "models", "devices", "ocr", "plan", "load", "unload", "profiles", "image-profile", "config", "run", "sync", "logs", "doctor", "canary", "update", "ui", "init", "admin", "claude", "hermes", "codex", "opencode"} {
+		code, out, errout := runMain([]string{cmd, "--help"}, "")
+		if code != 0 || errout != "" {
+			t.Fatalf("%s --help: code %d stderr %q", cmd, code, errout)
+		}
+		if !strings.Contains(out, "Usage:") || !strings.Contains(out, "sparky "+cmd) {
+			t.Fatalf("%s --help missing usage: %q", cmd, out)
+		}
+		// Per-command help must not leak the global index.
+		if strings.Contains(out, "Commands:") {
+			t.Fatalf("%s --help printed global help", cmd)
+		}
+	}
+}
+
 func TestMainHelpAndVersionNeedNoConfig(t *testing.T) {
 	mainDirs(t)
 	for _, args := range [][]string{{}, {"--help"}, {"--version"}, {"status", "--help"}} {
@@ -101,6 +118,11 @@ func TestMainHelpAndVersionNeedNoConfig(t *testing.T) {
 			// this test must stay about dispatch, not about the format.
 			if strings.TrimSpace(out) != cliVersionLine() {
 				t.Fatalf("version output: %q", out)
+			}
+		} else if len(args) == 2 && args[0] == "status" {
+			// Per-command help replaces the global index.
+			if !strings.Contains(out, "sparky status") {
+				t.Fatalf("per-command help output missing: %q", out)
 			}
 		} else if !strings.Contains(out, "Commands:") {
 			t.Fatalf("help output missing: %q", out)

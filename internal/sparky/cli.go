@@ -220,6 +220,292 @@ Examples:
 Native harness arguments go after --, for example:
   sparky claude --model qwen -- --continue`
 
+// cliCommandHelp gives per-command help shown by `sparky COMMAND --help`.
+// It replaces the global text for public commands so flags, examples, and
+// safety notes travel with the command instead of being buried in the
+// index. Commands absent here (the private "node" protocol) fall back to
+// cliHelpText.
+var cliCommandHelp = map[string]string{
+	"status": `Usage:
+  sparky status [--json]
+
+Show per-device memory, running models and queued work. Read-only: it
+changes no services and starts no models. A configured model is not proof
+that it is loaded; this command is the proof.
+
+Examples:
+  sparky status
+  sparky status --json`,
+
+	"models": `Usage:
+  sparky models [MODEL] [--installed] [--offline]
+
+List configured models, or show one model's ID, aliases, context limits,
+and supported placements. --installed also lists audio, ComfyUI, and image
+checkpoint entries (on demand; file presence does not prove residency).
+Read-only; loads nothing.
+
+Examples:
+  sparky models
+  sparky models qwen
+  sparky models --installed`,
+
+	"devices": `Usage:
+  sparky devices [--json]
+
+Show memory, disk, GPU, and containers on each Spark. CPU and GPU share
+physical memory on these machines, so do not add the RAM and GPU figures
+together. Read-only.
+
+Examples:
+  sparky devices`,
+
+	"plan": `Usage:
+  sparky plan load|unload NAME [--on spark01|spark02|both]
+
+Preview a load or unload without changing any service. Names the models
+that would be unloaded and any memory concerns. Always run plan before a
+load or unload that can evict something.
+
+Examples:
+  sparky plan load glm
+  sparky plan load qwen --on spark02
+  sparky plan unload glm`,
+
+	"load": `Usage:
+  sparky load NAME [--on spark01|spark02|both] [--force]
+
+Load a model, waiting for active work to finish first. --on picks a
+placement for this load only and does not change the saved default.
+--force cancels conflicting requests and can cut off partial responses;
+use it only when interrupting work is authorised. Inference never loads
+a stopped model automatically.
+
+Examples:
+  sparky plan load glm
+  sparky load glm --on spark01`,
+
+	"unload": `Usage:
+  sparky unload NAME [--force]
+
+Unload a model after its active work finishes. Protected models and
+active image jobs still block it. --force cancels conflicting requests;
+use it only when interrupting work is authorised.
+
+Examples:
+  sparky plan unload glm
+  sparky unload glm`,
+
+	"profile": `Usage:
+  sparky profiles list
+  sparky profiles plan NAME
+  sparky profiles apply NAME [--expect-plan ID]
+
+A profile is a named set of capabilities (chat, decisions, images,
+speech, transcription, OCR) pinned to spark01, spark02, or both.
+plan previews the switch and changes nothing; apply stops outgoing
+models, starts incoming ones, and verifies readiness. Profiles require
+the native lifecycle and do not re-apply themselves if a model is later
+stopped by hand.
+
+Examples:
+  sparky profiles list
+  sparky profiles plan everyday
+  sparky profiles apply everyday`,
+
+	"image-profile": `Usage:
+  sparky image-profile [show|shared|dedicated] [--dry-run]
+
+Show or change whether image jobs may share a device with running
+language models (shared) or must run exclusively (dedicated, default).
+--dry-run previews the limits without applying them.
+
+Examples:
+  sparky image-profile show
+  sparky image-profile shared --dry-run`,
+
+	"config": `Usage:
+  sparky config show [MODEL]
+  sparky config validate
+  sparky config placement MODEL spark01|spark02|both
+
+show prints the central configuration (or one model's per-placement
+settings). validate checks it without dumping it. placement changes the
+saved default for the next load only; it does not move a running model.
+
+Examples:
+  sparky config show
+  sparky config show qwen
+  sparky config validate
+  sparky config placement qwen spark02`,
+
+	"run": `Usage:
+  sparky run comfyui WORKFLOW-API-JSON [--on spark01|spark02]
+
+Submit a ComfyUI API-format workflow. Returns a job ID; submission is
+not completion. Starts ComfyUI if needed. Use an exported API workflow,
+not a browser UI export.
+
+Examples:
+  sparky run comfyui workflow-api.json --on spark02`,
+
+	"sync": `Usage:
+  sparky sync
+
+Refresh Hermes's Spark provider from the live model list. Safe to run
+after model or profile changes.
+
+Examples:
+  sparky sync`,
+
+	"logs": `Usage:
+  sparky logs [--limit N]
+
+Show recent local coding-harness launches. Works without a client file
+or gateway connection.
+
+Examples:
+  sparky logs --limit 5`,
+
+	"doctor": `Usage:
+  sparky doctor [claude|hermes|codex|opencode]
+
+Check gateway access, harness installation, the OCR route through the
+gateway, and per-node service registration. Reports every failure, not
+just the first. Read-only except for one tiny OCR probe.
+
+Examples:
+  sparky doctor
+  sparky doctor opencode`,
+
+	"canary": `Usage:
+  sparky canary
+
+Cheap scheduled check: gateway reachability plus the OCR route. Silent
+on success, loud on failure, for cron delivery. Use sparky doctor for
+the full check.
+
+Examples:
+  sparky canary`,
+
+	"update": `Usage:
+  sparky update [--check] [--tag vX.Y.Z] [--json]
+
+Update the CLI on the Mac and both Sparks to one verified release.
+--check reports what would change and writes nothing. CLI only: no
+models, configuration, or services change. Refuses while loads are
+queued or the controller state cannot be read.
+
+Examples:
+  sparky update --check
+  sparky update --tag v0.6.9`,
+
+	"ui": `Usage:
+  sparky ui [--json]
+
+Open the gateway UI. With --json, prints the URL without opening a
+browser.
+
+Examples:
+  sparky ui --json`,
+
+	"init": `Usage:
+  sparky init --gateway https://your-spark:8443 [--prefix garuda/]
+      [--admin-host spark01-admin] [--worker-host spark02]
+      [--remote-root /home/you/spark-cluster] [--admin-url https://...]
+
+Create the local client file (~/.config/sparky/client.json). The gateway
+is required. This only configures this machine; it does not install the
+controller, gateway, or models on the Sparks. Refuses if the file
+already exists.
+
+Examples:
+  sparky init --gateway https://spark01.tailnet.example:8443 \
+      --admin-host spark01-admin --worker-host spark02 \
+      --remote-root /home/you/spark-cluster`,
+
+	"admin": `Usage:
+  sparky admin ssh [spark01|spark02]
+  sparky admin enable-harnesses
+
+Open an administrator SSH session (via the head Spark for spark02) or
+enable harness support. Prefer sparky's load/unload/profile commands
+for model changes; direct systemctl/docker bypasses its coordination.
+
+Examples:
+  sparky admin ssh spark02`,
+
+	"ocr": `Usage:
+  sparky ocr install --repo REPO [--ref REF] [--rebuild]
+  sparky ocr status|start|stop [--json]
+
+Manage the OCR service. First install requires --repo; later installs
+reuse the saved repo and ref. status does not run OCR or change
+services. Requests while stopped fail; they do not start it.
+
+Examples:
+  sparky ocr install --repo git@github.com:OWNER/ocr.git --ref main
+  sparky ocr status`,
+
+	"claude": `Usage:
+  sparky claude [--model NAME] [--project PATH] [--dry-run|--prepare]
+      [--offline] [-- native arguments...]
+
+Launch Claude Code against the Spark gateway. Native arguments go after
+--. --dry-run previews the launch without starting it; --prepare writes
+settings without starting it. Launching does not load a model; if the
+selected model is not ready, Sparky reports the required switch.
+
+Examples:
+  sparky claude --model qwen --dry-run
+  sparky claude --model qwen -- --continue`,
+
+	"hermes": `Usage:
+  sparky hermes [--model NAME] [--project PATH] [--dry-run|--prepare]
+      [--offline] [-- native arguments...]
+
+Launch Hermes against the Spark gateway. Native arguments go after --.
+--dry-run previews without starting; --prepare writes settings without
+starting. Launching does not load a model.
+
+Examples:
+  sparky hermes --model glm --dry-run
+  sparky hermes --model glm`,
+
+	"codex": `Usage:
+  sparky codex [--model NAME] [--project PATH] [--dry-run|--prepare]
+      [--offline] [-- native arguments...]
+
+Launch Codex against the Spark gateway. Native arguments go after --.
+--dry-run previews without starting; --prepare writes settings without
+starting. Launching does not load a model.
+
+Examples:
+  sparky codex --model glm --dry-run
+  sparky codex --model glm --project /path/to/project`,
+
+	"opencode": `Usage:
+  sparky opencode [--model NAME] [--project PATH] [--dry-run|--prepare]
+      [--offline] [-- native arguments...]
+
+Launch OpenCode against the Spark gateway. Native arguments go after --.
+--dry-run previews without starting; --prepare writes settings without
+starting. Launching does not load a model.
+
+Examples:
+  sparky opencode --model qwen --dry-run
+  sparky opencode --model qwen -- run 'Explain this project'`,
+}
+
+// cliHelpFor returns the help text for a command, or the global index
+// when no command was given or the command has no per-command help.
+func cliHelpFor(command string) string {
+	if h, ok := cliCommandHelp[command]; ok {
+		return h
+	}
+	return cliHelpText
+}
+
 // cliParse parses a full argument vector into a cliInvocation. It is pure:
 // the only effect is argument validation, and the only cross-module call is
 // the pure checkHarnessPassthrough guard for harness native arguments.
