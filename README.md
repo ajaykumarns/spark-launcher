@@ -39,45 +39,34 @@ plan, drain, stop, start, verify — never a fire-and-forget kill.
   [Getting started](docs/getting-started.md) for what must already exist
   (Bifrost gateway, SSH/Tailscale, installed model weights and recipes).
 
-## Architecture in one picture
+## Where things live
+
+Placement only — no arrows, because launch, inference, management,
+and config ownership are four different stories. They are drawn
+separately in [Architecture](docs/architecture.md).
 
 ```mermaid
-flowchart LR
-    subgraph Mac["Your Mac"]
-        CLI["sparky CLI / menu bar app<br/>(management + launch)"]
-        H["Claude Code · Codex<br/>Hermes · OpenCode"]
+flowchart TB
+    subgraph Mac["Your Mac — client only"]
+        CLI["sparky CLI + menu bar app"]
+        H["Coding harnesses<br/>Claude Code · Codex · Hermes · OpenCode"]
     end
     subgraph S1["spark01 — control + compute"]
-        CTRL["sparky-controller :8020<br/>admission, lifecycle, plans"]
-        GW["Bifrost gateway<br/>/v1 · /anthropic · spark-auto"]
-        CFG["models.json · profiles.yaml<br/>(authoritative)"]
-        ENG1["vLLM · other models (Docker)<br/>via systemd units + start.py"]
+        CTRL["sparky-controller :8020"]
+        GW["Bifrost gateway (Docker)"]
+        CFG["models.json · profiles.yaml (authoritative)"]
+        ENG1["Model containers (Docker)"]
     end
     subgraph S2["spark02 — compute"]
-        AGENT2["sparky-model@ units<br/>node supervise"]
-        ENG2["vLLM · ComfyUI · Kokoro<br/>Parakeet · OCR (Docker)"]
+        AGENT2["sparky-model@ units (node supervise)"]
+        ENG2["vLLM · ComfyUI · Kokoro · Parakeet · OCR (Docker)"]
     end
-    CLI -.->|"launch only: fetch catalog,<br/>start harness pointed at gateway"| H
-    H -->|"inference requests — direct,<br/>every request"| GW
-    CLI -->|"status · load · profiles<br/>(SSH / Tailscale)"| CTRL
-    CLI -.->|"models / catalog"| GW
-    GW -->|"admission check<br/>127.0.0.1:8020"| CTRL
-    CTRL -->|"admitted inference<br/>(ready models only)"| ENG1
-    CTRL -->|"direct link"| AGENT2
-    CTRL -.->|"admitted inference"| ENG2
-    AGENT2 --> ENG2
-    CTRL --> CFG
 ```
 
-Two paths, keep them apart: **launching** a harness goes through
-`sparky` (once — it fetches the catalog and starts the harness with
-the gateway's URL in its environment); **inference** then goes
-harness → gateway → controller admission → backend, with `sparky`
-out of the request path. `sparky status`/`load`/`profiles` are a
-separate management path to the controller.
-
-Full diagrams, request flow, and the load/profile transaction:
-[Architecture](docs/architecture.md). Concepts and vocabulary:
+In one sentence: `sparky` on the Mac **launches** harnesses and
+**manages** models; harnesses then talk **directly** to the Bifrost
+gateway for inference; the controller on Spark01 decides what is
+resident and admits requests. Concepts and vocabulary:
 [Concepts](docs/concepts.md).
 
 ## First check (existing deployment)

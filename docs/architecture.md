@@ -1,48 +1,47 @@
 # Architecture
 
-Diagrams are Mermaid source, rendered by GitHub. Keep them in sync with
-the code: `internal/sparky/server.go` (controller HTTP surface),
+One diagram per question. Do not read a single picture as the whole
+system: where things live, how a harness starts, how a request flows,
+how models are managed, and how a switch happens are five different
+stories.
+
+| # | Diagram | Question it answers |
+|---|---|---|
+| 1 | [Where things live](#1-where-things-live) | What runs where? |
+| 2 | [Launching a harness](#2-launching-a-harness) | How does a coding tool get pointed at the Sparks? |
+| 3 | [An inference request](#3-an-inference-request) | What happens per request? |
+| 4 | [Managing models](#4-managing-models) | How do `status` / `load` / `profiles` reach the machines? |
+| 5 | [Load / profile transaction](#5-load--profile-transaction) | What happens during a switch? |
+| 6 | [Config ownership](#6-config-ownership) | Which file is authoritative for what? |
+
+Diagrams are Mermaid source, rendered by GitHub. Keep them in sync
+with the code: `internal/sparky/server.go` (controller HTTP surface),
 `coordinator.go` (admission, load/unload), `profile.go` (profiles),
 `native_supervisor.go` (node lifecycle).
 
-## 1. Topology
+## 1. Where things live
+
+Placement only. No arrows: this diagram says nothing about who calls
+whom — that is diagrams 2–5.
 
 ```mermaid
-flowchart LR
-    subgraph Mac["Mac (client only)"]
+flowchart TB
+    subgraph Mac["Your Mac — client only"]
         CLI["sparky CLI + menu bar app"]
-        H["Coding harnesses"]
+        H["Coding harnesses<br/>Claude Code · Codex · Hermes · OpenCode"]
         CC["~/.config/sparky/client.json"]
     end
     subgraph S1["spark01 — control + compute"]
-        CTRL["sparky-controller.service :8020<br/>admission · lifecycle · plans · routing sync"]
-        GW["Bifrost gateway (Docker)<br/>/v1 · /v1/responses · /anthropic<br/>/sparky/catalog · spark-auto"]
+        CTRL["sparky-controller.service :8020"]
+        GW["Bifrost gateway (Docker)"]
         CFG["spark-cluster/config/<br/>models.json · profiles.yaml"]
         ENG1["Model containers (Docker)<br/>via systemd units + start.py"]
     end
-    subgraph S2["spark02 — compute node"]
+    subgraph S2["spark02 — compute"]
         AGENT2["sparky-model@ units<br/>node supervise"]
-        ENG2["vLLM · ComfyUI · Kokoro<br/>Parakeet · OCR (Docker)"]
+        ENG2["Model containers (Docker)<br/>vLLM · ComfyUI · Kokoro · Parakeet · OCR"]
     end
-    CLI -.->|"launch only: fetch /sparky/catalog,<br/>start harness with gateway URL"| H
-    H -->|"inference — direct, every request"| GW
-    CLI -->|"management: status / load / profiles<br/>(SSH / Tailscale)"| CTRL
-    CLI -.->|"models / catalog"| GW
-    GW -->|"admission check<br/>http://127.0.0.1:8020"| CTRL
-    CTRL -->|"admitted inference, ready only"| ENG1
-    CTRL -->|"direct link"| AGENT2
-    CTRL -.->|"admitted inference, ready only"| ENG2
-    AGENT2 --> ENG2
-    CTRL --> CFG
 ```
-
-Do not read the harness arrow as a proxy. `sparky <harness>` fetches
-the catalog once, builds a launch plan whose environment points the
-harness at the gateway (e.g. `ANTHROPIC_BASE_URL=<gateway>/anthropic`),
-and starts it as a child process. From then on the harness calls the
-gateway directly; `sparky` is out of the request path. Management
-(`status`, `load`, `profiles`) is the separate solid path from the CLI
-to the controller.
 
 Key facts:
 
@@ -55,8 +54,34 @@ Key facts:
 - **Engines are external.** vLLM, SGLang, ComfyUI, Kokoro, Parakeet run
   as Docker containers started by per-model systemd units. Sparky owns
   the unit names and lifecycle records, not the inference code.
+- **Networks:** the Mac reaches the Sparks over Tailscale; the
+  controller reaches Spark02 over the direct link.
 
-## 2. Request flow
+## 2. Launching a harness
+
+One-time, at launch. This is the only step where `sparky` and a
+harness interact directly — and it is not the request path.
+
+```mermaid
+sequenceDiagram
+    participant U as Operator
+    participant CLI as sparky CLI
+    participant GW as Bifrost gateway
+    participant H as Harness (child process)
+    U->>CLI: sparky claude --model glm
+    CLI->>GW: GET /sparky/catalog (once)
+    GW-->>CLI: catalog (models, contexts, routing)
+    CLI->>H: start harness with gateway URL<br/>in its environment
+    Note over H: every later request goes<br/>directly to the gateway
+```
+
+`--dry-run` previews the plan and starts nothing; `--prepare` writes
+settings without starting. Launching never loads a model.
+
+## 3. An inference request
+
+Every request, harness → gateway → controller → backend. `sparky`
+(the CLI) is not in this path.
 
 ```mermaid
 sequenceDiagram
@@ -69,7 +94,7 @@ sequenceDiagram
     CTRL->>BE: health + served-model-id match
     alt ready
         CTRL-->>GW: admit, lease reserved
-        CTRL->>BE: forward request (admitted inference)
+        CTRL->>BE: forward request
         BE-->>CTRL: stream response
         CTRL-->>GW: stream
         GW-->>H: stream
@@ -84,7 +109,33 @@ Admission is the safety point: the controller reserves the device,
 confirms generation, health, and served-model identity, and only then
 forwards. Inference never starts a stopped model.
 
-## 3. Load / profile transaction
+## 4. Managing models
+
+`status`, `load`, `unload`, `profiles`, `config` — a separate path
+from inference. The CLI talks to the controller over SSH/Tailscale;
+the controller talks to the nodes over the direct link (Spark02) and
+locally (Spark01), through node agents that start the real systemd
+units and Docker containers.
+
+```mermaid
+flowchart LR
+    CLI["sparky CLI (Mac)"] -->|"SSH / Tailscale"| CTRL["sparky-controller<br/>(Spark01)"]
+    CTRL -->|"local"| U1["systemd units<br/>(Spark01)"]
+    CTRL -->|"direct link"| U2["sparky-model@ units<br/>(Spark02)"]
+    U1 --> D1["Docker containers"]
+    U2 --> D2["Docker containers"]
+```
+
+The controller checks memory (`MemAvailable` against
+`minimum_available_gib`) and drains active work before any stop.
+Direct `systemctl`/`docker` starts bypass this path and its ownership
+records — prefer Sparky commands for lifecycle changes.
+
+## 5. Load / profile transaction
+
+What a switch does, once, after the operator decides. The same shape
+applies to a single `load`: plan → drain → stop conflicts → start →
+verify.
 
 ```mermaid
 sequenceDiagram
@@ -93,10 +144,10 @@ sequenceDiagram
     participant CTRL as Controller
     participant N as Node agents
     participant GW as Bifrost gateway
-    U->>CLI: sparky profiles plan NAME
+    U->>CLI: profiles plan NAME
     CLI->>CTRL: plan (read-only)
     CTRL-->>CLI: steps, evictions, memory floors
-    U->>CLI: sparky profiles apply NAME
+    U->>CLI: profiles apply NAME
     CLI->>CTRL: apply
     CTRL->>CTRL: re-plan, fence if needed
     CTRL->>N: stop outgoing (drain active work)
@@ -106,43 +157,47 @@ sequenceDiagram
     CTRL->>CTRL: save selected profile
 ```
 
-The same shape applies to a single `load`: plan → drain → stop
-conflicts → start → verify. A failed step stops new starts, waits for
-in-flight starts, reports completed steps, and keeps the last applied
-profile. `--expect-plan ID` makes `apply` refuse if the plan changed
-since `plan` was run.
+A failed step stops new starts, waits for starts already in progress,
+reports completed steps, and keeps the last applied profile.
+`--expect-plan ID` makes `apply` refuse if the plan changed since
+`plan` was run.
 
-## 4. Config ownership
+## 6. Config ownership
+
+Which file is authoritative, and who consumes it. The arrows here are
+*read / restart* relationships, not request flows.
 
 ```mermaid
-flowchart TB
-    subgraph MAC["Mac — client.json"]
-        A["gateway URL, SSH aliases,<br/>remote_root, model prefix"]
+flowchart LR
+    subgraph Files["Files"]
+        A["client.json<br/>(Mac)"]
+        B["models.json<br/>(Spark01)"]
+        C["profiles.yaml<br/>(Spark01)"]
+        D["gateway/data/config.json<br/>(Spark01)"]
     end
-    subgraph HEAD["Spark01 — authoritative"]
-        B["models.json<br/>catalog, recipes, placements,<br/>auto targets, policy"]
-        C["profiles.yaml<br/>capability → model → placement"]
-        D["gateway/data/config.json<br/>Bifrost providers, keys,<br/>allow-lists (source of truth)"]
-        E["controller/profile.json<br/>last applied profile"]
+    subgraph Consumers["Consumers"]
+        CTRL["sparky-controller"]
+        GW["Bifrost gateway"]
+        CLI["sparky CLI"]
     end
-    MAC -->|"reads catalog + status"| B
-    B -->|"restart controller to pick up"| CTRL2["sparky-controller"]
-    C --> CTRL2
-    D -->|"gateway restart re-seeds DB"| GW2["Bifrost"]
-    CTRL2 -->|"maintains routing rules"| GW2
-    E -.->|"display only, not enforced"| CTRL2
+    CLI -->|"reads"| A
+    A -->|"gateway URL, SSH aliases"| CLI
+    B -->|"restart controller<br/>to pick up"| CTRL
+    C -->|"read on each<br/>plan / apply"| CTRL
+    D -->|"gateway restart<br/>re-seeds DB"| GW
+    CTRL -->|"maintains<br/>routing rules"| GW
 ```
 
 Rules of thumb:
 
-- **Client file** (`~/.config/sparky/client.json`): connection settings
-  only. Never put model settings here.
-- **Central file** (`models.json`): the only model authority. Edits take
-  effect on controller restart (not hot-reloaded).
+- **Client file** (`~/.config/sparky/client.json`): connection
+  settings only. Never put model settings here.
+- **Central file** (`models.json`): the only model authority. Edits
+  take effect on controller restart (not hot-reloaded).
 - **Profiles** (`profiles.yaml`): read on each plan/apply.
-- **Gateway config** (`gateway/data/config.json`): source of truth for
-  providers and key allow-lists. The SQLite DB is re-seeded from it on
-  gateway restart — edit the JSON, never the DB.
+- **Gateway config** (`gateway/data/config.json`): source of truth
+  for providers and key allow-lists. The SQLite DB is re-seeded from
+  it on gateway restart — edit the JSON, never the DB.
 - **Changing `spark-auto` membership** needs three things to agree:
   `auto.targets` in `models.json`, the controller-maintained routing
   rule (ready models only), and the gateway key allow-list. Adding a
