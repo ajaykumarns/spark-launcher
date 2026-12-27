@@ -14,7 +14,7 @@ flowchart LR
         H["Coding harnesses"]
         CC["~/.config/sparky/client.json"]
     end
-    subgraph S1["spark01 — control node"]
+    subgraph S1["spark01 — control + compute"]
         CTRL["sparky-controller.service :8020<br/>admission · lifecycle · plans · routing sync"]
         GW["Bifrost gateway (Docker)<br/>/v1 · /v1/responses · /anthropic<br/>/sparky/catalog · spark-auto"]
         CFG["spark-cluster/config/<br/>models.json · profiles.yaml"]
@@ -24,15 +24,25 @@ flowchart LR
         AGENT2["sparky-model@ units<br/>node supervise"]
         ENG2["vLLM · ComfyUI · Kokoro<br/>Parakeet · OCR (Docker)"]
     end
-    H --> CLI
-    CLI -->|"SSH / Tailscale"| GW
-    CLI -->|"SSH / Tailscale"| CTRL
-    GW -->|"http://127.0.0.1:8020"| CTRL
+    CLI -.->|"launch only: fetch /sparky/catalog,<br/>start harness with gateway URL"| H
+    H -->|"inference — direct, every request"| GW
+    CLI -->|"management: status / load / profiles<br/>(SSH / Tailscale)"| CTRL
+    CLI -.->|"models / catalog"| GW
+    GW -->|"admission check<br/>http://127.0.0.1:8020"| CTRL
+    CTRL -->|"admitted inference, ready only"| ENG1
     CTRL -->|"direct link"| AGENT2
-    CTRL -->|"local"| ENG1
+    CTRL -.->|"admitted inference, ready only"| ENG2
     AGENT2 --> ENG2
     CTRL --> CFG
 ```
+
+Do not read the harness arrow as a proxy. `sparky <harness>` fetches
+the catalog once, builds a launch plan whose environment points the
+harness at the gateway (e.g. `ANTHROPIC_BASE_URL=<gateway>/anthropic`),
+and starts it as a child process. From then on the harness calls the
+gateway directly; `sparky` is out of the request path. Management
+(`status`, `load`, `profiles`) is the separate solid path from the CLI
+to the controller.
 
 Key facts:
 
@@ -59,8 +69,9 @@ sequenceDiagram
     CTRL->>BE: health + served-model-id match
     alt ready
         CTRL-->>GW: admit, lease reserved
-        GW->>BE: forward request
-        BE-->>GW: stream response
+        CTRL->>BE: forward request (admitted inference)
+        BE-->>CTRL: stream response
+        CTRL-->>GW: stream
         GW-->>H: stream
         GW->>CTRL: release lease
     else not ready
