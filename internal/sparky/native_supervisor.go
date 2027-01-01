@@ -399,7 +399,10 @@ func nativeRun(ctx context.Context, r *Runtime, name, gen string, s Object, node
 				stopErr = cerr
 			}
 		}
-		casErr := r.TransitionState(name, gen, StateFailed)
+		if detail, ok := runErr.(startupFailure); ok && stopErr != nil {
+			runErr = startupFailure{fail("%s Cleanup needs attention.", detail)}
+		}
+		casErr := r.transitionWithFailure(name, gen, StateFailed, runErr)
 		nativeCloseLocks(locks)
 		superseded := false
 		if casErr != nil {
@@ -512,7 +515,7 @@ func nativeStartup(ctx context.Context, r *Runtime, name, gen string, s Object, 
 	for node, v := range obj(s["minimum_available_gib"]) {
 		available := num(obj(obj(obj(snapshot["nodes"])[node])["memory_bytes"])["MemAvailable"]) / (1 << 30)
 		if available < num(v) {
-			return fail("%s has %.1f GiB available; this recipe needs %.1f GiB at startup.", node, available, num(v))
+			return startupFailure{fail("%s has %.1f GiB available; this recipe needs %.1f GiB at startup (short by %.1f GiB).", node, available, num(v), num(v)-available)}
 		}
 	}
 	if err := nativeRenderFrozen(ctx, r, s, nodes); err != nil {
@@ -544,7 +547,10 @@ func nativeStartup(ctx context.Context, r *Runtime, name, gen string, s Object, 
 			return err
 		}
 		if err := r.unit(ctx, node, "start", str(units[node])); err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return startupFailure{fail("Could not start %s on %s. Check journalctl -u %s on %s.", str(units[node]), node, str(units[node]), node)}
 		}
 		if err := nativeRendezvous(ctx, r, node, s); err != nil {
 			return err
@@ -690,7 +696,7 @@ func nativeRanksActive(ctx context.Context, r *Runtime, nodes []string, units Ob
 			return err
 		}
 		if !active {
-			return fail("A model rank stopped.")
+			return startupFailure{fail("Model rank stopped on %s. Check journalctl -u %s on %s.", node, str(units[node]), node)}
 		}
 	}
 	return nil

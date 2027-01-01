@@ -502,6 +502,13 @@ func (r *Runtime) confirmFailedRelease(rec Object) error {
 
 // TransitionState moves a record to newState under the generation check.
 func (r *Runtime) TransitionState(name, generation, newState string) error {
+	return r.transitionWithFailure(name, generation, newState, nil)
+}
+
+// Persist only diagnostics assembled from known fields, never raw command output.
+type startupFailure struct{ error }
+
+func (r *Runtime) transitionWithFailure(name, generation, newState string, cause error) error {
 	if !validLifecycleState(newState) {
 		return fail("Unknown lifecycle state.")
 	}
@@ -516,6 +523,9 @@ func (r *Runtime) TransitionState(name, generation, newState string) error {
 		current := str(rec["state"])
 		if !contains(allowedTransitions[current], newState) {
 			return fail("Cannot move %s from %s to %s.", name, current, newState)
+		}
+		if detail, ok := cause.(startupFailure); ok && newState == StateFailed {
+			rec["startup_failure"] = detail.Error()
 		}
 		rec["state"] = newState
 		rec["updated_at"] = now()

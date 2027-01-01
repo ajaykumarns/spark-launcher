@@ -511,6 +511,9 @@ func (r *Runtime) waitNativeReady(ctx context.Context, name string, m, s Object,
 			if str(rec["generation"]) != generation {
 				return fail("A newer lifecycle operation superseded this model start.")
 			}
+			if detail := str(rec["startup_failure"]); detail != "" {
+				return fail("%s", detail)
+			}
 			if state == StateFailed {
 				return fail("The model failed to start. Check its supervisor log.")
 			}
@@ -523,6 +526,10 @@ func (r *Runtime) waitNativeReady(ctx context.Context, name string, m, s Object,
 		// health wait to the full timeout.
 		if state, e := r.supervisorState(ctx, name); e == nil && (state == "failed" || (state == "inactive" && time.Since(started) > grace)) {
 			r.markNativeFailed(name, generation)
+			// Failure and ExecStopPost can both land during the systemd probe.
+			if rec, e := r.readRecord(name); e == nil && str(rec["generation"]) == generation && str(rec["startup_failure"]) != "" {
+				return fail("%s", str(rec["startup_failure"]))
+			}
 			return fail("The model supervisor is %s. Check its log.", state)
 		}
 		if time.Now().After(deadline) {

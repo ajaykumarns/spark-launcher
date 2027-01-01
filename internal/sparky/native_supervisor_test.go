@@ -1039,3 +1039,25 @@ func TestSuperviseNativeFailedRecoveryStop(t *testing.T) {
 		t.Fatalf("the recovered generation must be stopped, got %s", st)
 	}
 }
+
+func TestSupervisorMemoryFailureReachesWaiter(t *testing.T) {
+	e := newSupEnv(t, "both")
+	cfg := e.centralRuntime().config()
+	model := obj(obj(cfg["models"])["glm"])
+	recipe := obj(obj(model["settings"])["both"])
+	recipe["minimum_available_gib"] = Object{"spark02": 1025}
+	if err := writeObject(e.path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	e.begin()
+	e.installFactory()
+	ctx := context.Background()
+	err := e.supervise(ctx, "run")
+	if err == nil || e.anyStartCommand() {
+		t.Fatalf("expected preflight failure, got %v", err)
+	}
+	err = e.centralRuntime().waitNativeReady(ctx, "glm", model, recipe, placements["both"], "both", e.gen)
+	if err == nil || !strings.Contains(err.Error(), "spark02 has 1024.0 GiB available") || !strings.Contains(err.Error(), "1025.0 GiB") {
+		t.Fatalf("missing memory detail: %v", err)
+	}
+}

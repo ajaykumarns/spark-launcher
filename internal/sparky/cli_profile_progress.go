@@ -29,7 +29,7 @@ func cliApplyProfile(ctx context.Context, cfg clientConfig, payload Object, prog
 		defer ticker.Stop()
 		lastMessage := "Waiting for the controller"
 		lastPrinted := started
-		unavailable := false
+		lastKnown := lastMessage
 		for {
 			select {
 			case <-pollCtx.Done():
@@ -46,8 +46,7 @@ func cliApplyProfile(ctx context.Context, cfg clientConfig, payload Object, prog
 			stepTime := ""
 			var parallelLines []string
 			if err != nil {
-				message = "Current step unavailable; still waiting for the apply result"
-				unavailable = true
+				message = "Progress delayed. Last reported: " + lastKnown
 			} else if str(state["id"]) == id {
 				message = strings.Join(strings.Fields(str(state["message"])), " ")
 				if step := num(state["step"]); step > 0 {
@@ -66,8 +65,8 @@ func cliApplyProfile(ctx context.Context, cfg clientConfig, payload Object, prog
 					}
 					message = strings.Join(labels, " | ")
 				}
-				unavailable = false
-			} else if unavailable {
+				lastKnown = message
+			} else {
 				message = "Waiting for the controller to report this request"
 			}
 			if message != lastMessage || time.Since(lastPrinted) >= cliProgressInterval {

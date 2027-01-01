@@ -1235,3 +1235,30 @@ func TestStartModelSelectedRefusesEditedTopology(t *testing.T) {
 		})
 	}
 }
+
+func TestStartupFailureSurvivesCleanup(t *testing.T) {
+	env := newNativeEnv(t, newNativeBackend(t, "glm"))
+	gen := str(env.begin()["generation"])
+	r := env.rt
+	if err := r.TransitionState("glm", gen, StateStarting); err != nil {
+		t.Fatal(err)
+	}
+	cause := startupFailure{fail("spark02 has 98.0 GiB available; this recipe needs 110.0 GiB at startup.")}
+	if err := r.transitionWithFailure("glm", gen, StateFailed, cause); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{StateFailed, StateStopping, StateStopped} {
+		if state != StateFailed {
+			if err := r.TransitionState("glm", gen, state); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := r.waitNativeReady(context.Background(), "glm", nil, Object{}, nil, "spark01", gen)
+		if err == nil || err.Error() != cause.Error() {
+			t.Fatalf("%s: %v", state, err)
+		}
+	}
+	if err := r.waitNativeReady(context.Background(), "glm", nil, Object{}, nil, "spark01", "other"); err == nil || !strings.Contains(err.Error(), "superseded") {
+		t.Fatal(err)
+	}
+}
